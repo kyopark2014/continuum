@@ -1,4 +1,4 @@
-# AWS Continuum 조사 및 테스트 기록
+# AWS Continuum의 활용
 
 AWS Continuum을 이용한 소스 코드 분석 방법을 설명합니다.
 
