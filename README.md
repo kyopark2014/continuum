@@ -9,12 +9,14 @@ AWS Continuum을 이용한 소스 코드 분석 방법을 설명합니다.
 3. [사전 준비](#3-사전-준비)
 4. [소스 코드를 S3에 저장 후 활용하기](#4-소스-코드를-s3에-저장-후-활용하기)
 5. [GitHub 코드를 활용하기](#5-github-코드를-활용하기)
+   - [Github Integration & Test](#github-integration--test)
 6. [테스트 방법](#6-테스트-방법)
 7. [겪은 문제와 해결](#7-겪은-문제와-해결)
 8. [Inspector와의 관계](#8-inspector와의-관계)
 9. [비용과 보안 주의사항](#9-비용과-보안-주의사항)
 10. [정리(삭제) 방법](#10-정리삭제-방법)
-11. [남은 확인 사항](#11-남은-확인-사항)
+11. [Environment에서 AWS Context의 활용](#11-environment에서-aws-context의-활용)
+12. [남은 확인 사항](#12-남은-확인-사항)
 
 ---
 
@@ -32,7 +34,7 @@ AWS CLI 도움말의 설명은 다음과 같습니다. **[확인]**
 | Penetration testing | 실행 중인 애플리케이션 대상 침투 테스트 | 미테스트 |
 | Software supply chain | 패키지 정책과 의존성 결정 | Preview |
 
-**아닌 것**: 컨테이너 이미지의 OS 패키지 CVE를 스캔하는 서비스가 아닙니다. 그 용도는 Amazon Inspector입니다 ([8장](#8-inspector와의-관계) 참고).
+Continuum은 컨테이너 이미지의 OS 패키지 CVE를 스캔하는 기능을 제공하지 않으며, 이 기능이 필요할 경우에는 Amazon Inspector를 활용합니다. ([8장](#8-inspector와의-관계) 참고).
 
 ## 2. 핵심 개념
 
@@ -223,42 +225,43 @@ aws continuum create-environment --region $R --name myapp --configuration \
 
 ## 5. GitHub 코드를 활용하기
 
-S3에 zip을 올리는 대신 GitHub 리포지토리를 직접 연결하는 방법입니다. 대상 예시는 [`kyopark2014/agentic-work`](https://github.com/kyopark2014/agentic-work)입니다.
+S3에 zip을 올리는 대신 GitHub를 직접 연결하는 방법입니다.
 
-이 장은 **문서·CLI 도움말 기준으로 정리한 절차**입니다. 이 계정에서 GitHub integration까지 실행해 검증하지는 않았습니다. **[문서]**
+**[확인]** 콘솔에서 GitHub App 승인만 하면 됩니다. IAM 역할·External ID가 필요 없어 S3 방식보다 설정이 단순합니다.
+
+**[확인]** GitHub integration은 **특정 리포가 아니라 GitHub 계정(또는 org) 단위**로 연결됩니다. 어떤 리포를 스캔할지는 environment를 만들 때 고릅니다. 이 계정에는 Personal account `kyopark2014`를 연결했고, Continuum integration 이름도 `kyopark2014`로 등록했습니다.
+
+**[확인]** Continuum은 **private 리포만** 지원합니다. public 리포로 environment를 만들면 `ValidationException`(공개 리포에 패치를 올리면 취약점이 공개된다는 이유)으로 거부됩니다. `kyopark2014/agentic-work`는 public이라 불가하고, GitHub 테스트 대상은 private 리포 `kyopark2014/cde-pilot`입니다 (`test_github_rep.py`).
 
 ### 5-1. S3 방식과의 차이
 
 |             | S3                        | GitHub                            |
 | ----------- | ------------------------- | --------------------------------- |
-| 소스          | 버킷의 `code/*.zip`          | 리포 `owner/repository`             |
-| Integration | 버킷 + IAM 역할 + External ID | 브라우저 OAuth (또는 org용 access token) |
+| 소스          | 버킷의 `code/*.zip`          | 계정에 속한 리포 (`owner/repository`)   |
+| Integration | 버킷 + IAM 역할 + External ID | **계정 전체** OAuth (또는 org용 access token) |
 | 패치 전달       | 버킷 `continuum-patches/`   | GitHub **PR**                     |
 | 개인 계정 리포    | 해당 없음                     | OAuth + Personal account          |
 
-`agentic-work`는 개인 계정(`kyopark2014`) 리포이므로 **Access token 방식은 사용할 수 없습니다.** Access token은 GitHub organization 전용입니다. **[문서]**
+개인 계정 리포는 **Access token 방식을 쓸 수 없습니다.** Access token은 GitHub organization 전용입니다. **[문서]**
 
 ### 5-2. 사전 확인
 
 - Continuum 리전: `us-west-2` (엔드포인트 `https://continuum.us-west-2.api.aws`)
-- AWS CLI 2.43.7 이상, `aws continuum help` 동작
+- AWS CLI 2.43.7 이상, `aws continuum help` 동작 (확인·스캔용)
 - GitHub 계정으로 Continuum GitHub App을 설치·승인할 수 있어야 함
 - 조직/네트워크에 IP allow list가 있으면 Continuum IP를 허용  
 (`us-west-2`: `34.212.16.133`, `52.89.67.212`, `54.187.135.61`)
 
 ### 5-3. GitHub Integration 생성 (콘솔)
 
-CLI로 GitHub integration을 만들려면 OAuth authorization code가 필요해서 콘솔이 수월합니다. `start-integration-authorization` → 브라우저 승인 → `create-integration` 경로도 있으나, 이 문서에서는 콘솔을 기준으로 합니다.
+콘솔만으로 끝납니다. CLI로 만들려면 OAuth authorization code가 필요해서 콘솔이 맞습니다.
 
 1. [AWS Continuum 콘솔](https://console.aws.amazon.com/continuum/) → **Shared resources** → **Integrations** → **Add integration**
 2. **Source provider**: GitHub
-3. **Name**: 예) `github-kyopark2014` (계정 내 이름 유일)
+3. **Name**: 계정 내 유일 이름. 이 계정에서는 `kyopark2014`로 등록함 **[확인]**
 4. **Connect with**: **Authorize with GitHub**
-5. **GitHub account**: **Personal account**
-
-   (`kyopark2014` 개인 리포. Organization을 고르면 안 됩니다.)
-6. GitHub App이 없으면 **Install GitHub app**으로 설치. 앱이 접근할 리포에 `agentic-work`를 포함합니다.
-7. **Authorize with GitHub and create** → GitHub 창에서 승인 → Continuum 콘솔로 복귀
+5. **GitHub account**: **Personal account** (개인 계정. Organization이면 Organization)
+6. GitHub App이 없으면 **Install GitHub app**으로 설치·승인. 이후 Continuum 콘솔로 복귀
 
 승인 후에도 **Waiting for GitHub**이면 승인을 취소하고 다시 시작합니다. **[문서]**
 
@@ -267,20 +270,20 @@ CLI로 GitHub integration을 만들려면 OAuth authorization code가 필요해�
 ```bash
 R=us-west-2
 aws continuum list-integrations --region $R
-# Name / Type / integrationId 확인 후
+# Name=kyopark2014 / Type=GITHUB 등 확인 후
 INTEG=<integrationId>
 aws continuum get-integration --region $R --integration-id $INTEG
 ```
 
-### 5-4. Environment에 `agentic-work` 등록
+### 5-4. Environment에 리포 등록
 
-Integration 생성 직후 콘솔이 **Create environment**로 이어지거나, **Environments** → **Create environment**에서 진행합니다.
+Integration은 계정 연결만 담당합니다. 스캔할 리포는 environment에서 지정합니다. Integration 생성 직후 콘솔이 **Create environment**로 이어지거나, **Environments** → **Create environment**에서 진행합니다.
 
 | 항목 | 값 |
 |---|---|
-| Environment name | 예) `agentic-work` |
-| Integration | 5-3에서 만든 GitHub integration |
-| Repositories | `kyopark2014/agentic-work` (`owner/repository` 형식) |
+| Environment name | 예) `cde-pilot` |
+| Integration | `kyopark2014` (5-3에서 만든 GitHub integration) |
+| Repositories | 예) `kyopark2014/cde-pilot` (`owner/repository` 형식). 같은 integration으로 다른 리포도 선택 가능 |
 | Scan frequency | Every day / 2 days / 7 days / Manual only |
 | Automatically deliver remediation patches | 켜면 수정안을 **PR**로 제안 |
 
@@ -288,13 +291,13 @@ CLI 예:
 
 ```bash
 R=us-west-2
-INTEG=<integrationId>
+INTEG=<integrationId>   # Name=kyopark2014
 
-aws continuum create-environment --region $R --name agentic-work --configuration \
+aws continuum create-environment --region $R --name cde-pilot --configuration \
   "{\"codeConfiguration\":{
       \"sourceConfiguration\":{\"repositorySources\":[{
           \"integrationId\":\"$INTEG\",
-          \"repository\":\"kyopark2014/agentic-work\"
+          \"repository\":\"kyopark2014/cde-pilot\"
       }]},
       \"environmentConfiguration\":{
           \"scanFrequency\":\"PT0H\",
@@ -302,7 +305,7 @@ aws continuum create-environment --region $R --name agentic-work --configuration
       }}}"
 ```
 
-- `repository`는 반드시 `kyopark2014/agentic-work` 형식입니다.
+- `repository`는 반드시 `owner/repository` 형식입니다.
 - `scanFrequency`: `P1D`(매일), `P2D`, `P7D`, `PT0H`(Manual only)
 - `patchCreationPolicy`: `ENABLED`면 issue 검증 후 PR 생성. 기본값은 `DISABLED`.
 - S3와 같이 `PT0H`여도 **환경 생성 직후 첫 스캔이 자동으로 시작**됩니다. **[문서]**
@@ -334,7 +337,7 @@ aws continuum list-code-issues   --region $R --environment-id $ENV
 aws continuum create-code-scan --region $R --environment-id $ENV
 ```
 
-패치를 켠 경우, issue가 처리되면 `agentic-work` 리포에 Continuum이 PR을 엽니다. findings → issues → patch까지는 스캔 완료 후에도 시간이 더 걸릴 수 있습니다. **[문서]**
+패치를 켠 경우, issue가 처리되면 해당 리포에 Continuum이 PR을 엽니다. findings → issues → patch까지는 스캔 완료 후에도 시간이 더 걸릴 수 있습니다. **[문서]**
 
 ### 5-6. 정리 (GitHub)
 
@@ -346,6 +349,47 @@ aws continuum delete-integration --region $R --integration-id $INTEG
 ```
 
 GitHub 쪽에서는 Continuum GitHub App 설치를 제거하거나, 더 이상 쓰지 않는 OAuth 앱 권한을 정리하면 됩니다.
+
+### Github Integration & Test
+
+이 계정에서 2026-12-18에 콘솔·`test_github_rep.py`로 확인한 내용입니다. **[확인]**
+
+#### 확인한 사실
+
+| 항목 | 내용 |
+|---|---|
+| Integration | 콘솔에서 간단히 생성. 이름 `kyopark2014`, Personal account **계정 전체** 연결 (특정 리포 지정 아님) |
+| Integration ID | `01a2865fbee57d53a8e3e1f03066aeaa` (`GITHUB`) |
+| Private only | public 리포(`kyopark2014/agentic-work`)로 environment 생성 시 `ValidationException` — Continuum은 private만 지원 |
+| 테스트 대상 | private 리포 `kyopark2014/cde-pilot` |
+| Environment | **새** 이름 `cde-pilot` (`01a2866b5ae1754f9d6d7cdfc4f757f9`). S3용 `agentic-work`는 재사용하지 않음 |
+| 재실행 | 같은 이름 environment가 있으면 `create-environment`를 다시 하지 않음 |
+| AWS context | 기존 Collector(`01a271d79624755caf4577a93740206d`, `ACTIVE`)를 연결. data-access role은 environment마다 **새로** 만듦 (`ContinuumCollectorDataAccess-cde-pilot`) |
+| 첫 스캔 | environment 생성 직후 `origin: SCHEDULED`로 자동 시작. 진행 중이면 `create-code-scan`은 `ServiceQuotaExceededException`(환경당 in-progress 1개) |
+| 스크립트 | `python test_github_rep.py [--findings] [--no-wait]` — 확인 없이 바로 실행. **이미 스캔 중이면 새 스캔을 만들지 않고 대기**. 상태·ID는 `config.json`의 `github` 키에 저장 |
+
+#### 실행 흐름 (`test_github_rep.py`)
+
+```mermaid
+flowchart TD
+  A["GitHub integration<br/>kyopark2014"] --> B["Collector ACTIVE<br/>계정당 1개"]
+  B --> C{"env cde-pilot<br/>존재?"}
+  C -->|없음| D["create-environment<br/>리포 cde-pilot"]
+  C -->|있음| E["기존 env 재사용"]
+  D --> F["Collector data-access role<br/>+ AssociateCollector"]
+  E --> F
+  F --> G{"스캔 진행 중?"}
+  G -->|예| H["해당 스캔 대기"]
+  G -->|아니오| I["create-code-scan"]
+  I --> H
+  H --> J["findings / issues<br/>findings_github.json"]
+```
+
+#### 현재 상태 (2026-12-18)
+
+- Environment `cde-pilot` 생성·Collector association 완료.
+- Scan `01a2866b65ed7e778776036436eba6d3` — 조회 시점 `BUILDING` (자동 시작분). 완료 후 `python test_github_rep.py --findings`로 결과 확인.
+- 상세 AWS context 설정은 [11장](#11-environment에서-aws-context의-활용) 참고.
 
 ## 6. 테스트 방법
 
@@ -392,7 +436,7 @@ aws continuum create-code-scan --region $R --environment-id $ENV
 | S3 버킷, zip 업로드, IAM 역할 | 완료 |
 | Integration 생성 | 콘솔에서 성공 / CLI에서는 거부 |
 | Environment 생성 | 성공. 첫 스캔 자동 시작 |
-| 스캔 | 2026-12-14 `SUCCEEDED` (11장 참고). findings 32건, issues 32건. 결과는 이 문서에 포함하지 않았습니다. |
+| 스캔 | 2026-12-14 `SUCCEEDED` (12장 참고). findings 32건, issues 32건. 결과는 이 문서에 포함하지 않았습니다. |
 
 ## 7. 겪은 문제와 해결
 
@@ -474,7 +518,72 @@ aws s3api delete-objects --bucket $B --delete "$(aws s3api list-object-versions 
 aws s3api delete-bucket --bucket $B --region $R
 ```
 
-## 11. 남은 확인 사항
+## 11. Environment에서 AWS Context의 활용
+
+스캔은 코드만 보면 "이 취약점이 실제로 위험한가"를 판단하기 어렵습니다. AWS Continuum은 코드, 인프라, 업무 맥락을 함께 보고 탐지한 취약점의 심각도를 보정합니다. AWS context는 그중 **인프라 맥락**입니다. **[문서]** ([Adding AWS context](https://docs.aws.amazon.com/continuum/latest/userguide/cv-adding-context.html))
+
+### 11-1. 어떤 질문에 답하는가
+
+- 이 취약점에 네트워크로 도달할 수 있는가
+- 실제로 배포되어 있는가
+- 이 코드가 어디서 실행되는가
+- 이 노드가 침해되면 공격자가 무엇에 접근할 수 있는가
+- 자격 증명 상승이 가능한가
+
+도달 가능성은 보안 그룹, 라우팅, 로드 밸런서, API 설정을 근거로 추론합니다. 형식적인 증명이 아니므로 **우선순위를 정하는 신호**로만 쓰고, 경로가 있다거나 없다는 보장으로 읽으면 안 됩니다. **[문서]**
+
+### 11-2. 구성 요소
+
+| 구성 요소 | 역할 |
+|---|---|
+| **Collector** | 코드가 실행되는 계정·리전에 만드는 수집기입니다. AWS Config 리소스, Lambda API, EKS 정보를 모읍니다. |
+| **Collector data-access role** | environment 계정에 두는 고객 관리형 IAM 역할입니다. Continuum이 이 역할을 assume해서 collector 데이터 접근 권한을 확인합니다. |
+| **Association** | 어느 environment가 어느 collector를 쓸지 연결합니다. |
+
+수집 대상은 API Gateway, EC2 네트워크 리소스(VPC, 보안 그룹, 서브넷 등), IAM, ECS, EKS, ECR, ELB, RDS, DynamoDB, Lambda, S3, CloudFront, KMS, Secrets Manager, WAF 등 AWS Config 리소스 약 35종입니다. 추가로 Lambda 함수(API 폴링), EKS 객체(pod, deployment, node), ECR 컨테이너 이미지를 수집합니다. 전체 목록은 위 문서에서 확인하세요. **[문서]**
+
+GitHub integration을 쓰면 리포지토리의 **CI 맥락**(workflow, action, 그 안의 환경 변수)도 함께 수집해서, 코드가 어떻게 빌드·배포되는지 파악합니다. S3 소스에는 해당하지 않습니다. **[문서]**
+
+### 11-3. 설정 절차 (같은 계정)
+
+1. **Collector 생성**: 콘솔 **Collectors**에서 AWS collector를 **Enable**하고 상태가 `Active`가 될 때까지 기다립니다. CLI는 `aws continuum create-collector`이며, AWS Config의 service-linked recorder를 만들어 인프라 변경 기록을 시작합니다. **[확인: CLI 도움말]**
+2. **Data-access role 생성**: 신뢰 정책은 `continuum.amazonaws.com`을 허용하고, 조건으로 `aws:SourceAccount`(environment 계정)와 `aws:SourceArn`(해당 environment ARN)을 겁니다. 권한 정책에는 `continuum:GetCollectorDataAccessAuthorization`을 연결할 collector ARN마다 허용합니다. **[문서]**
+3. **Association**: `aws continuum associate-collector`에 `environmentId`, `collectorArn`, `collectorDataAccessRoleArn`을 줍니다. 호출자에게 `continuum:AssociateCollector`와 해당 역할에 대한 `iam:PassRole`이 필요합니다. Continuum이 역할을 assume해 접근을 확인하고, 성공해야 연결됩니다. **[문서]**
+4. **확인**: `aws continuum list-associated-collectors --environment-id <ID>`
+
+다른 계정의 collector를 쓰려면 collector 계정에서 collector 리소스 정책으로 environment 계정에 `continuum:GetCollectorDataAccessAuthorization`을 허용해야 합니다. 같은 계정이면 필요 없습니다. **[문서]**
+
+주의할 점 두 가지입니다. **[문서]**
+- `associate-collector`는 environment에 저장된 data-access role을 **교체**합니다. collector를 여러 개 연결한다면 새 역할이 기존 collector도 모두 허용해야 합니다.
+- `PutResourcePolicy`는 정책 전체를 덮어씁니다. 유지할 문장을 모두 포함해야 합니다.
+
+### 11-4. 이 계정의 현재 상태 **[확인: 2026-12-18 조회]**
+
+| 항목 | 값 |
+|---|---|
+| Collector | `01a271d79624755caf4577a93740206d` (`AWS_COLLECTOR`, `ACTIVE`, 2026-12-13 생성) |
+| `cde-pilot` environment | collector **연결됨**. data-access role은 `ContinuumCollectorDataAccess-cde-pilot`이며 권한 정책은 위 collector 하나에 대한 `GetCollectorDataAccessAuthorization`만 허용합니다. 소스는 GitHub `kyopark2014/cde-pilot`입니다. |
+| `agentic-work` environment (S3 소스) | collector **연결되지 않음** (`list-associated-collectors` 결과 비어 있음) |
+
+따라서 12월 14일에 끝난 `agentic-work` 스캔(findings 32건, issues 32건)에는 AWS context가 **반영되지 않았습니다.** 그 결과의 심각도 차이(findings와 issues)는 AWS context 때문이 아닙니다.
+
+`cde-pilot` 스캔은 12월 17일 생성 시점에 시작되어 조회 당시 `BUILDING`이었습니다. 결과를 아직 보지 않았으므로 context가 심각도에 어떻게 반영되는지는 확인하지 못했습니다.
+
+### 11-5. 그 외 `context/`와의 차이
+
+S3 소스의 `contextPrefix`(기본 `context/`)는 CLI 도움말이 "customer-authored context"라고 설명하는, **사람이 작성한 문서**를 두는 위치입니다. AWS Config 등에서 자동 수집하는 AWS context와는 다른 경로입니다. 이 계정의 `context/` 아래에는 올린 파일이 없습니다.
+
+### 11-6. 비용과 주의사항
+
+- collector는 AWS Config recorder를 만들어 인프라 변경을 기록하므로 Config 요금이 붙을 수 있습니다. 이 계정에서 Cost Explorer로 확인된 Continuum 요금은 `ContinuumInference` 한 항목뿐이었고, collector나 Config 요금이 얼마인지는 확인하지 못했습니다.
+- collector는 계정의 IAM, 네트워크, 시크릿 목록 같은 구성 정보를 읽습니다. 값 자체가 아니라 메타데이터가 대상이지만, 수집 범위를 문서 목록으로 확인한 뒤 켜세요.
+- collector는 리전 단위입니다. 코드가 실행되는 리전마다 필요합니다.
+
+### 11-7. 이 프로젝트에서의 적용
+
+`agentic-work`(S3 소스)에도 AWS context를 적용하려면 같은 collector를 연결하면 됩니다. data-access role은 environment 계정에서 `agentic-work` environment ARN을 신뢰하는 새 역할을 만들거나, 기존 역할의 신뢰 정책에 그 environment를 추가해야 합니다. 신뢰 정책의 `aws:SourceArn`이 environment 하나로 한정되므로 `cde-pilot`용 역할을 그대로 재사용할 수는 없습니다. 이 적용은 아직 실행하지 않았습니다.
+
+## 12. 남은 확인 사항
 
 - 스캔 결과 (2026-12-14 완료): 소스 553개 파일 대상, 약 30분 소요(BUILDING 약 12분 + SCANNING 약 18분), findings 32건(CRITICAL 11, HIGH 6, MEDIUM 13, LOW 2). 내용은 소스 코드 취약점 세부 정보라서 이 문서에 적지 않고 로컬 `findings.json`(git 제외)에 두었습니다. 이 findings들을 직접 검증하지는 않았습니다.
 - 스캔 후 상태 변화 (2026-12-18 재조회 **[확인]**): 스캔 직후 `SUBMITTED`였던 findings 32건이 전부 `CONFIRMED`가 되었고, issues가 32건(CRITICAL 3, HIGH 9, MEDIUM 15, LOW 5) 생겨 전부 `COMPLETED`입니다. 심각도는 findings와 issues에서 분포가 다릅니다(검증 과정에서 조정되는 것으로 보이나 기준은 확인하지 못했습니다). 로컬 `findings.json`은 스캔 직후 시점의 스냅샷이라 이 변화가 반영되어 있지 않습니다.
@@ -483,7 +592,7 @@ aws s3api delete-bucket --bucket $B --region $R
 - CLI `create-integration`이 401이 났던 정확한 원인. 2026-12-18에 존재하지 않는 버킷과 역할로 `--debug` 재현을 했더니 이번에는 401이 아니라 **HTTP 403 `AccessDeniedException`** 이 `The supplied IAM role could not be assumed...` 메시지와 함께 나왔습니다 (요청 ID `30d284db-660f-4db0-93ac-aa8681d05a7e`, `x-amz-apigw-id` `IjX_mH66PHcESQw=`, 리전 `us-west-2`). 7-2의 증상과 응답이 다르므로 그동안 서비스 쪽이 바뀌었을 수 있습니다. 다만 실제 버킷과 역할로는 재현하지 않았습니다. 그 호출은 성공하면 integration이 실제로 만들어지기 때문입니다. 이전 401의 요청 ID는 확보하지 못했습니다.
 - 요금: Cost Explorer 기준 서비스 `AWS Continuum`, 사용 유형 `USW2-ContinuumInference`로 **2026-12-14 하루에 UnblendedCost 288.42 USD**(사용량 수치 28.84, 단위는 확인하지 못함)가 잡혔고 다른 날은 0입니다. 소스 553개 파일을 한 번 스캔한 비용으로 보입니다. Cost Explorer의 추정치이며 실제 청구서나 크레딧 적용 후 금액은 확인하지 못했습니다.
 - 컨테이너 OS 패키지 취약점을 Continuum이 다루는지 여부 (이번 조사에서는 그런 입력 경로를 찾지 못함)
-- GitHub integration으로 `kyopark2014/agentic-work`를 스캔·PR 패치까지 실제로 실행해 검증 (5장 절차는 문서 기준, 미실행)
+- GitHub: integration·`cde-pilot` environment·Collector 연결까지 완료. 스캔 결과(findings/issues)·AWS context가 심각도에 미치는 영향은 스캔 종료 후 확인 ([Github Integration & Test](#github-integration--test)).
 - GitLab integration (미테스트)
 - 침투 테스트와 supply chain 기능 (미테스트)
 

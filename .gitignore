@@ -1,4 +1,6 @@
 config.json
 findings.json
+findings_github.json
+findings_s3.json
 __pycache__/
 .DS_Store
